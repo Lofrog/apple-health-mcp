@@ -30,5 +30,10 @@ assert "skipped" not in r
 
 assert sleep(row("Core", "23:00", "02:00", end_day="2026-12-24"))["asleep_min"] == 180
 assert sleep("Core|вчера|сегодня") == {"skipped": {"count": 1, "example": "Core|вчера|сегодня"}}
+a, b = "2026-12-23T11:00:00+07:00", "2026-12-23T12:00:00+07:00"
+for line in (f"REM|{a}|{b}", f"{a}|{b}|REM", f"{a}|REM|{b}", f"{b}|{a}|REM"):
+    assert sleep(line)["stage_min"]["rem"] == 60, line
+for line in (f"REM|{a}", f"{a}|{b}", f"What|{a}|{b}", "REM|2026-12-23|2026-12-24", f"REM|2026-12-23|{b}"):
+    assert sleep(line)["skipped"]["count"] == 1, line
 assert sleep("REM", "Core", "Deep")["stages"]["REM"] == 1  # old Shortcut still works
 print("ok")

@@ -96,18 +96,30 @@ def union_minutes(intervals: list) -> int:
     return round(total.total_seconds() / 60)
 
 
+def parse_sleep_line(line: str) -> tuple:
+    """Split "stage|ISO start|ISO end" in any order: the iOS editor reorders the fields."""
+    times, labels = [], []
+    for part in line.split("|"):
+        try:
+            times.append(datetime.fromisoformat(part.strip()))
+        except ValueError:
+            labels.append(part.lower())
+    (label,), (start, end) = labels, sorted(times)
+    if start.tzinfo is None:
+        raise ValueError("time without timezone")
+    stage = next((s for s, words in SLEEP_STAGES.items() if any(w in label for w in words)), None)
+    if stage is None:
+        raise ValueError("unknown stage")
+    return start, end, stage
+
+
 def compute_sleep_timeline(lines: list) -> dict:
-    """Durations and clock times from "stage|ISO start|ISO end" lines."""
+    """Durations and clock times from sleep sample lines."""
     samples, skipped = [], []
     for line in lines:
         try:
-            label, start, end = line.split("|")
-            start, end = datetime.fromisoformat(start.strip()), datetime.fromisoformat(end.strip())
-            stage = next(s for s, words in SLEEP_STAGES.items()
-                         if any(w in label.lower() for w in words))
-            if start.tzinfo is None or end.tzinfo is None or end < start:
-                raise ValueError("bad interval")
-        except (ValueError, StopIteration):
+            start, end, stage = parse_sleep_line(line)
+        except (ValueError, TypeError):
             skipped.append(line)
             continue
         if stage != "in_bed":
