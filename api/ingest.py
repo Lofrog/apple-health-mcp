@@ -5,7 +5,7 @@ Receives data from iOS Shortcuts and stores in Redis.
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, unquote
 from upstash_redis import Redis
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import json
 import os
 
@@ -76,8 +76,85 @@ def compute_hr_zones(values: list) -> dict:
     }
 
 
+# iOS may send stage names in the phone's language
+SLEEP_STAGES = {
+    "awake": ("awake", "бодр", "без сна"),
+    "rem": ("rem", "быстр", "бдг"),
+    "deep": ("deep", "глубок"),
+    "core": ("core", "light", "основн", "базов", "легк", "лёгк"),
+    "in_bed": ("bed", "кроват", "постел"),
+    "unspecified": ("asleep", "сон", "спит"),
+}
+
+
+def union_minutes(intervals: list) -> int:
+    """Minutes covered by the intervals, counting overlaps once."""
+    total, covered_to = timedelta(), datetime.min.replace(tzinfo=timezone.utc)
+    for start, end in sorted(intervals):
+        total += max(end - max(start, covered_to), timedelta())
+        covered_to = max(covered_to, end)
+    return round(total.total_seconds() / 60)
+
+
+def compute_sleep_timeline(lines: list) -> dict:
+    """Durations and clock times from "stage|ISO start|ISO end" lines."""
+    samples, skipped = [], []
+    for line in lines:
+        try:
+            label, start, end = line.split("|")
+            start, end = datetime.fromisoformat(start.strip()), datetime.fromisoformat(end.strip())
+            stage = next(s for s, words in SLEEP_STAGES.items()
+                         if any(w in label.lower() for w in words))
+            if start.tzinfo is None or end.tzinfo is None or end < start:
+                raise ValueError("bad interval")
+        except (ValueError, StopIteration):
+            skipped.append(line)
+            continue
+        if stage != "in_bed":
+            samples.append((start, end, stage))
+
+    # A gap over 2 hours starts a separate sleep, so naps don't stretch the night
+    sessions, last_end = [], None
+    for sample in sorted(samples):
+        if last_end is None or sample[0] - last_end > timedelta(hours=2):
+            sessions.append([])
+            last_end = sample[1]
+        sessions[-1].append(sample)
+        last_end = max(last_end, sample[1])
+
+    def asleep(session):
+        return [(s, e) for s, e, stage in session if stage != "awake"]
+
+    result = {}
+    main = max(sessions, key=lambda x: union_minutes(asleep(x)), default=[])
+    asleep_min = union_minutes(asleep(main))
+    if asleep_min:
+        minutes = {name: union_minutes([(s, e) for s, e, stage in main if stage == name])
+                   for name in ("deep", "core", "rem", "awake", "unspecified")}
+        fragmentation = round(minutes["awake"] / (asleep_min + minutes["awake"]) * 100, 1)
+        result = {
+            "start": min(s for s, _ in asleep(main)).strftime("%Y-%m-%d %H:%M"),
+            "end": max(e for _, e in asleep(main)).strftime("%Y-%m-%d %H:%M"),
+            "asleep_min": asleep_min,
+            "stage_min": minutes,
+            "other_sleep_min": sum(union_minutes(asleep(x)) for x in sessions if x is not main),
+            "fragmentation_pct": fragmentation,
+            "quality": "good" if fragmentation < 20 and minutes["rem"] and minutes["deep"] else
+                       "fair" if fragmentation < 35 else "poor",
+            "has_rem": minutes["rem"] > 0,
+            "has_deep": minutes["deep"] > 0
+        }
+    if skipped:
+        result["skipped"] = {"count": len(skipped), "example": skipped[0]}
+    return result
+
+
 def compute_sleep_stats(values: list) -> dict:
-    """Analyze sleep stage distribution."""
+    """Analyze sleep. Bare stage names (no times) only give a stage count."""
+    lines = [v for v in values if isinstance(v, str) and "|" in v]
+    if lines:
+        return compute_sleep_timeline(lines)
+
     stages = {"REM": 0, "Core": 0, "Deep": 0, "Awake": 0}
     for v in values:
         if isinstance(v, str):
@@ -178,8 +255,9 @@ class handler(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps({
             "ok": True,
             "date": date_key,
-            "keys": list(form_data.keys())
-        }).encode())
+            "keys": list(form_data.keys()),
+            "sleep": health_data["sleep"] if "sleep" in form_data else None
+        }, ensure_ascii=False).encode())
 
     def do_GET(self):
         self.send_response(200)

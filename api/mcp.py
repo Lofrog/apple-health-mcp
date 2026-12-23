@@ -94,6 +94,9 @@ def extract_day_metrics(data: dict) -> dict:
             "has_deep": sleep.get("has_deep"),
             "has_rem": sleep.get("has_rem")
         }
+        for field in ("start", "end", "asleep_min", "stage_min", "other_sleep_min", "skipped"):
+            if field in sleep:
+                metrics["sleep"][field] = sleep[field]
 
     # Exercise minutes
     exercise_key = get_exercise_key(data)
