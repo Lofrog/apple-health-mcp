@@ -89,6 +89,7 @@ Each sub-shortcut does two things:
 | `activeEnergy` | Active Energy | YES | Your Apple Watch |
 | `hrv` | Heart Rate Variability | NO | None |
 | `heartRate` | Heart Rate | NO | None |
+| `heartRateTime` | Second field in the `heartRate` request: Start Date of the same samples, ISO 8601 with time | NO | None |
 | `respRate` | Respiratory Rate | NO | None |
 | `sleep` | Sleep Analysis | NO | None |
 | `mindful` | Mindful Minutes | NO | None |
@@ -213,6 +214,7 @@ The magic is letting the LLM reason. It notices things like:
 | `get_today` | Raw health data for today (unprocessed) |
 | `get_trends` | Full metrics over multiple days (default 7 days) |
 | `get_recovery_status` | Comprehensive view: HRV vs 14-day baseline, plus last 3 days with all metrics (HRV, resting HR, HR zones, sleep, exercise, steps, calories, mindful, respiratory rate) |
+| `get_heart_rate` | Heart rate minute by minute between two local times, for example during a workout. Needs `heartRateTime` |
 
 ## Troubleshooting
 
@@ -238,7 +240,7 @@ The magic is letting the LLM reason. It notices things like:
 
 ## Your Data
 
-Everything lives in your Upstash Redis. Nothing shared. Keys are `health:YYYY-MM-DD`.
+Everything lives in your Upstash Redis. Nothing shared. Keys are `health:YYYY-MM-DD` and `hr:YYYY-MM-DD`.
 
 ## Inspiration
 
