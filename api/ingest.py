@@ -78,16 +78,24 @@ def compute_hr_zones(values: list) -> dict:
 
 def heart_rate_by_minute(values: list, times: list) -> dict:
     """Average bpm per minute as {date: {"HH:MM": bpm}}, in the phone's local time."""
-    if len(values) != len(times):
-        raise ValueError(f"{len(values)} values but {len(times)} times")
-    minutes = {}
-    for bpm, time in zip(values, times):
-        if not isinstance(bpm, float):
-            raise ValueError(f"not a number: {bpm}")
+    n = len(values)
+    if len(times) not in (n, 2 * n):
+        raise ValueError(f"{n} values but {len(times)} times, first times: {times[:2]}")
+    for time in times:
         if "T" not in str(time):
             raise ValueError(f"not an ISO 8601 date with time: {time}")
-        at = datetime.fromisoformat(time)
-        minutes.setdefault(at.strftime("%Y-%m-%d"), {}).setdefault(at.strftime("%H:%M"), []).append(bpm)
+    at = [datetime.fromisoformat(t) for t in times]
+    if len(at) == 2 * n:
+        # iOS sends start and end when the variable is typed as Date. Start and end of one
+        # sample are close, so the layout with the smaller gaps is the right one.
+        layouts = [(at[::2], at[1::2]), (at[:n], at[n:])]
+        at = [min(pair) for pair in zip(*min(
+            layouts, key=lambda x: sum(abs((b - a).total_seconds()) for a, b in zip(*x))))]
+    minutes = {}
+    for bpm, start in zip(values, at):
+        if not isinstance(bpm, float):
+            raise ValueError(f"not a number: {bpm}")
+        minutes.setdefault(start.strftime("%Y-%m-%d"), {}).setdefault(start.strftime("%H:%M"), []).append(bpm)
     return {day: {m: round(sum(v) / len(v)) for m, v in by_minute.items()}
             for day, by_minute in minutes.items()}
 

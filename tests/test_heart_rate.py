@@ -58,6 +58,14 @@ assert (r["min"], r["max"], r["minutes_with_data"], r["minutes_in_window"]) == (
 push(heartRate="95", heartRateTime="2026-01-02T10:00:00+07:00")  # a later push keeps earlier minutes
 assert read("2026-01-02 09:00", "2026-01-02 10:00")["minutes_with_data"] == 2
 
+# Typed as Date, the iOS variable sends start and end: in pairs, or all starts then all ends
+starts = [f"2026-01-04T10:0{m}:00+07:00" for m in (2, 1, 0)]
+ends = [t.replace(":00+", ":30+") for t in starts]
+for times in ([t for pair in zip(starts, ends) for t in pair], starts + ends):
+    FakeRedis.store.pop("hr:2026-01-04", None)
+    push(heartRate="120\n110\n100", heartRateTime="\n".join(times))
+    assert FakeRedis.store["hr:2026-01-04"] == {"10:00": "100", "10:01": "110", "10:02": "120"}, times
+
 for hr, times in (("100\n110", "2026-01-03T10:00:00+07:00"), ("100", "2026-01-03"), ("100", "3 янв.")):
     r = push(heartRate=hr, heartRateTime=times)
     assert r["ok"] and "error" in r["heart_rate_by_minute"], r
