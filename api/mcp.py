@@ -203,6 +203,33 @@ def tool_get_recovery_status() -> str:
     return json.dumps(status, indent=2)
 
 
+def tool_get_heart_rate(start: str, end: str) -> str:
+    """Get heart rate minute by minute between two local times."""
+    try:
+        first, last = (datetime.strptime(t, "%Y-%m-%d %H:%M") for t in (start, end))
+    except (TypeError, ValueError):
+        return json.dumps({"error": "start and end must look like 2026-01-31 07:00"})
+    if not timedelta() <= last - first <= timedelta(days=1):
+        return json.dumps({"error": "end must be 0 to 24 hours after start"})
+
+    start, end = (t.strftime("%Y-%m-%d %H:%M") for t in (first, last))
+    series = {}
+    for day in sorted({first.strftime("%Y-%m-%d"), last.strftime("%Y-%m-%d")}):
+        for minute, bpm in (redis.hgetall(f"hr:{day}") or {}).items():
+            if start <= f"{day} {minute}" <= end:
+                series[f"{day} {minute}"] = int(bpm)
+    if not series:
+        return json.dumps({"error": "No heart rate samples in this window."})
+    return json.dumps({
+        "avg": round(sum(series.values()) / len(series)),
+        "min": min(series.values()),
+        "max": max(series.values()),
+        "minutes_with_data": len(series),
+        "minutes_in_window": int((last - first).total_seconds() // 60) + 1,
+        "bpm": dict(sorted(series.items()))
+    }, indent=2)
+
+
 # Tool definitions for MCP
 
 TOOLS = [
@@ -226,6 +253,18 @@ TOOLS = [
         "name": "get_recovery_status",
         "description": "Get comprehensive recovery data: today's metrics (HRV, resting HR, HR zones, sleep, exercise, steps, calories, mindful minutes, respiratory rate) with HRV baseline comparison, plus last 3 days with full metrics for trend analysis. Includes weekly exercise routine.",
         "inputSchema": {"type": "object", "properties": {}, "required": []}
+    },
+    {
+        "name": "get_heart_rate",
+        "description": "Get heart rate minute by minute between two times, up to 24 hours. Use it for a workout: take the start and end from the user or a workout log, and convert them to the user's local time first. Minutes without samples are left out.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "start": {"type": "string", "description": "User's local time, YYYY-MM-DD HH:MM"},
+                "end": {"type": "string", "description": "User's local time, YYYY-MM-DD HH:MM"}
+            },
+            "required": ["start", "end"]
+        }
     }
 ]
 
@@ -237,6 +276,8 @@ def handle_tool_call(name: str, args: dict) -> str:
         return tool_get_trends(args.get("days", 7))
     elif name == "get_recovery_status":
         return tool_get_recovery_status()
+    elif name == "get_heart_rate":
+        return tool_get_heart_rate(args.get("start"), args.get("end"))
     return json.dumps({"error": f"Unknown tool: {name}"})
 
 

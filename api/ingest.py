@@ -76,6 +76,22 @@ def compute_hr_zones(values: list) -> dict:
     }
 
 
+def heart_rate_by_minute(values: list, times: list) -> dict:
+    """Average bpm per minute as {date: {"HH:MM": bpm}}, in the phone's local time."""
+    if len(values) != len(times):
+        raise ValueError(f"{len(values)} values but {len(times)} times")
+    minutes = {}
+    for bpm, time in zip(values, times):
+        if not isinstance(bpm, float):
+            raise ValueError(f"not a number: {bpm}")
+        if "T" not in str(time):
+            raise ValueError(f"not an ISO 8601 date with time: {time}")
+        at = datetime.fromisoformat(time)
+        minutes.setdefault(at.strftime("%Y-%m-%d"), {}).setdefault(at.strftime("%H:%M"), []).append(bpm)
+    return {day: {m: round(sum(v) / len(v)) for m, v in by_minute.items()}
+            for day, by_minute in minutes.items()}
+
+
 # iOS may send stage names in the phone's language
 SLEEP_STAGES = {
     "awake": ("awake", "бодр", "без сна"),
@@ -245,6 +261,18 @@ class handler(BaseHTTPRequestHandler):
         body = self.rfile.read(content_length).decode("utf-8")
 
         form_data = parse_qs(body)
+        times = form_data.pop("heartRateTime", None)
+        heart_rate = None
+        if times:
+            try:
+                by_day = heart_rate_by_minute(
+                    parse_values(form_data.get("heartRate", [""])[0]), parse_values(times[0]))
+                for day, minutes in by_day.items():
+                    redis.hset(f"hr:{day}", values=minutes)
+                heart_rate = {"minutes": sum(len(m) for m in by_day.values())}
+            except ValueError as e:
+                heart_rate = {"error": str(e)}
+
         # Data from iOS Shortcuts is "last 1 day" = yesterday's data
         yesterday = datetime.now() - timedelta(days=1)
         date_key = yesterday.strftime("%Y-%m-%d")
@@ -268,7 +296,8 @@ class handler(BaseHTTPRequestHandler):
             "ok": True,
             "date": date_key,
             "keys": list(form_data.keys()),
-            "sleep": health_data["sleep"] if "sleep" in form_data else None
+            "sleep": health_data["sleep"] if "sleep" in form_data else None,
+            "heart_rate_by_minute": heart_rate
         }, ensure_ascii=False).encode())
 
     def do_GET(self):
